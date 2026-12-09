@@ -53,34 +53,51 @@ function cardHTML(origin,item,m){
 
 function playerHTML(item){return documentHTML("Listen on Spotify","",playerCSS,playerMarkup(item));}
 
-function client(){
+function client(publicOrigin){
  const $=id=>document.getElementById(id);
- const input=$("url"),form=$("form"),status=$("status"),result=$("result"),generate=$("generate");
- let card="";
+ const input=$("url"),status=$("status"),result=$("result"),generate=$("generate");
+ let card="", timer, revision=0;
  const reset=()=>{card="";result.hidden=true;$("post").removeAttribute("href");};
- input.addEventListener("input",()=>{reset();status.textContent="";});
- form.addEventListener("submit",async e=>{
-  e.preventDefault();reset();generate.disabled=true;status.textContent="Getting Spotify metadata…";
-  const original=input.value;
-  try{
-   const item=parseSpotify(original);
-   if(!item)throw Error("Paste an open.spotify.com song, album or playlist link.");
-   const res=await fetch("/api/"+item.type+"/"+item.id);
-   if(!res.ok)throw Error("Spotify metadata is unavailable. Try again shortly.");
-   const m=await res.json();
-   if(input.value!==original){status.textContent="";return;}
-   card=location.origin+"/"+item.type+"/"+item.id;
-   $("art").src=m.art;$("art").alt="Spotify artwork for "+m.title;$("song").textContent=m.title;$("artist").textContent=m.artist||"Listen on Spotify";$("source").href=m.source;$("share").value=card;
-   $("post").href="https://x.com/intent/post?text="+encodeURIComponent(card);result.hidden=false;status.textContent="Ready to share.";
-  }catch(e){status.textContent=e.message||"Could not generate card.";}finally{generate.disabled=false;}
- });
+ function render(immediate=false){
+  clearTimeout(timer);
+  const seq=++revision;
+  const item=parseSpotify(input.value);
+  if(!item){reset();status.textContent=input.value.trim()?"Paste a valid Spotify song, album or playlist link.":"";return;}
+  const next=publicOrigin+"/"+item.type+"/"+item.id;
+  if(card!==next){
+   card=next;
+   $("art").hidden=true;$("art").removeAttribute("src");
+   $("song").textContent="Spotify "+item.type;
+   $("artist").textContent="Listen on Spotify";
+   $("source").href="https://open.spotify.com/"+item.type+"/"+item.id;
+   $("share").value=card;
+   $("post").href="https://x.com/intent/post?text="+encodeURIComponent(card);
+   result.hidden=false;
+  }
+  status.textContent="Ready to share.";
+  async function enrich(){
+   try{
+    const res=await fetch(publicOrigin+"/api/"+item.type+"/"+item.id,{credentials:"omit"});
+    if(!res.ok)return;
+    const m=await res.json();
+    if(seq!==revision)return;
+    $("art").src=m.art;$("art").alt="Spotify artwork for "+m.title;$("art").hidden=false;
+    $("song").textContent=m.title;$("artist").textContent=m.artist||"Listen on Spotify";
+   }catch{/* The card URL is already usable; artwork is optional here. */}
+  }
+  if(immediate)void enrich();else timer=setTimeout(enrich,400);
+ }
+ input.addEventListener("input",()=>render());
+ input.addEventListener("paste",()=>setTimeout(()=>render(),0));
+ input.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();render(true);}});
+ generate.addEventListener("click",()=>render(true));
  $("copy").addEventListener("click",async()=>{if(!card)return;try{await navigator.clipboard.writeText(card);status.textContent="Copied!";}catch{$("share").focus();$("share").select();try{if(document.execCommand("copy")){status.textContent="Copied!";return;}}catch{}status.textContent="Link selected. Copy it manually.";}});
  $("share").addEventListener("click",()=>$("share").select());
 }
 
 function generatorHTML(origin,shareable){
- const head=shareable?tags({title:"Make a playable music card",description:"Paste a Spotify link and share a playable preview on X.",art:fallback,width:480,height:480,url:origin+"/",player:origin+"/generator?v=1",playerHeight:480}):"";
- const body=`<main><h1>Music cards for X</h1><p>Share a Spotify song, album or playlist. Let listeners play it without leaving the post.</p><form id="form"><label for="url">Spotify link</label><input id="url" required autocomplete="off" spellcheck="false" placeholder="https://open.spotify.com/track/…"><div class="actions"><button id="generate" type="submit">Generate playable card</button></div></form><div id="status" role="status" aria-live="polite"></div><section id="result" hidden><div class="preview"><img id="art" alt=""><div><strong id="song"></strong><small id="artist"></small><br><a id="source" target="_blank" rel="noopener noreferrer">Open in Spotify ↗</a></div></div><label for="share">Shareable link</label><input id="share" readonly><div class="actions"><a id="post" class="button" target="_blank" rel="noopener noreferrer">Post on X</a><button id="copy" class="secondary" type="button">Copy link</button></div></section><p class="trust">No account required by this tool. Playback and artwork provided by Spotify. Preview availability depends on Spotify and X. Not affiliated with either service.</p></main><script>${parseSpotify.toString()}\n(${client.toString()})();</script>`;
+ const head=shareable?tags({title:"Make a playable music card",description:"Paste a Spotify link and share a playable preview on X.",art:fallback,width:480,height:480,url:origin+"/",player:origin+"/generator?v=2",playerHeight:480}):"";
+ const body=`<main><h1>Music cards for X</h1><p>Share a Spotify song, album or playlist. Let listeners play it without leaving the post.</p><div id="form"><label for="url">Spotify link</label><input id="url" required autocomplete="off" spellcheck="false" placeholder="https://open.spotify.com/track/…"><div class="actions"><button id="generate" type="button">Generate playable card</button></div></div><div id="status" role="status" aria-live="polite"></div><section id="result" hidden><div class="preview"><img id="art" alt="" hidden><div><strong id="song"></strong><small id="artist"></small><br><a id="source" target="_blank" rel="noopener noreferrer">Open in Spotify ↗</a></div></div><label for="share">Shareable link</label><input id="share" readonly><div class="actions"><a id="post" class="button" target="_blank" rel="noopener noreferrer">Post on X</a><button id="copy" class="secondary" type="button">Copy link</button></div></section><p class="trust">No account required by this tool. Playback and artwork provided by Spotify. Preview availability depends on Spotify and X. Not affiliated with either service. <a href="https://music-cards.bintcrubbs.workers.dev/" target="_blank" rel="noopener noreferrer">Open in browser ↗</a></p></main><script>${parseSpotify.toString()}\n(${client.toString()})("https://music-cards.bintcrubbs.workers.dev");</script>`;
  return documentHTML("Music cards for X",head,generatorCSS,body);
 }
 
@@ -89,7 +106,7 @@ function htmlResponse(body,status=200,cache="no-store"){
 }
 
 function jsonResponse(body,status=200){
- return new Response(JSON.stringify(body),{status,headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":status===200?"public, max-age=300":"no-store","X-Content-Type-Options":"nosniff"}});
+ return new Response(JSON.stringify(body),{status,headers:{"Content-Type":"application/json; charset=utf-8","Access-Control-Allow-Origin":"*","Cache-Control":status===200?"public, max-age=300":"no-store","X-Content-Type-Options":"nosniff"}});
 }
 
 async function handle(request,lookup=metadata){
